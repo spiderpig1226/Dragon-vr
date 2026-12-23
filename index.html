@@ -1,0 +1,127 @@
+ <!DOCTYPE html>
+<html>
+<head>
+  <title>Dragon VR</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script>
+    // Patterns and shades, every option equally likely
+    const PATTERNS = ['solid', 'stripes', 'spots', 'gradient', 'flames', 'galaxy'];
+    const SHADES = ['#e74c3c', '#e67e22', '#f1c40f', '#2ecc71', '#1abc9c',
+                    '#3498db', '#9b59b6', '#ff69b4', '#8e44ad', '#2c3e50'];
+    function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
+
+    // Builds a small canvas texture for the dragon skin
+    function makeSkin(pattern, c1, c2) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const g = c.getContext('2d');
+      g.fillStyle = c1;
+      g.fillRect(0, 0, 256, 256);
+      if (pattern === 'stripes') {
+        g.fillStyle = c2;
+        for (let y = 0; y < 256; y += 48) g.fillRect(0, y, 256, 24);
+      } else if (pattern === 'spots') {
+        g.fillStyle = c2;
+        for (let i = 0; i < 25; i++) {
+          g.beginPath();
+          g.arc(Math.random() * 256, Math.random() * 256, 8 + Math.random() * 14, 0, 6.28);
+          g.fill();
+        }
+      } else if (pattern === 'gradient') {
+        const grad = g.createLinearGradient(0, 0, 0, 256);
+        grad.addColorStop(0, c1);
+        grad.addColorStop(1, c2);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 256, 256);
+      } else if (pattern === 'flames') {
+        g.fillStyle = c2;
+        for (let x = 0; x < 256; x += 32) {
+          g.beginPath();
+          g.moveTo(x, 256);
+          g.lineTo(x + 16, 120 + Math.random() * 60);
+          g.lineTo(x + 32, 256);
+          g.fill();
+        }
+      } else if (pattern === 'galaxy') {
+        g.fillStyle = '#10002b';
+        g.fillRect(0, 0, 256, 256);
+        g.fillStyle = c1;
+        g.globalAlpha = 0.5;
+        for (let i = 0; i < 6; i++) {
+          g.beginPath();
+          g.arc(Math.random() * 256, Math.random() * 256, 40 + Math.random() * 50, 0, 6.28);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+        g.fillStyle = '#ffffff';
+        for (let i = 0; i < 60; i++) g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      return c.toDataURL();
+    }
+
+    // The egg: sit it for 10 seconds, or press A to skip
+    AFRAME.registerComponent('dragon-egg', {
+      init: function () {
+        this.timer = 0;
+        this.hatched = false;
+        this.hatchTime = 10;
+        // A button on the right controller skips the wait
+        const right = document.querySelector('#rightHand');
+        right.addEventListener('abuttondown', () => this.hatch());
+        // Desktop testing: press H
+        window.addEventListener('keydown', (e) => { if (e.key === 'h') this.hatch(); });
+      },
+      tick: function (time, delta) {
+        if (this.hatched) return;
+        this.timer += delta / 1000;
+        const left = Math.max(0, Math.ceil(this.hatchTime - this.timer));
+        document.querySelector('#timerText').setAttribute('value', 'Hatching in ' + left + '  (press A to skip)');
+        // Egg wobbles more as it gets close
+        this.el.object3D.rotation.z = Math.sin(time / 120) * 0.02 * this.timer;
+        if (this.timer >= this.hatchTime) this.hatch();
+      },
+      hatch: function () {
+        if (this.hatched) return;
+        this.hatched = true;
+        const pos = this.el.getAttribute('position');
+        const scene = this.el.sceneEl;
+        const pattern = pick(PATTERNS);
+        const c1 = pick(SHADES);
+        const c2 = pick(SHADES);
+        const skin = makeSkin(pattern, c1, c2);
+
+        const dragon = document.createElement('a-entity');
+        dragon.setAttribute('position', pos.x + ' 0 ' + pos.z);
+        dragon.innerHTML =
+          '<a-sphere radius="0.35" position="0 0.45 0" scale="1 0.8 1.4" material="src:' + skin + '"></a-sphere>' +
+          '<a-sphere radius="0.2" position="0 0.8 -0.55" material="src:' + skin + '"></a-sphere>' +
+          '<a-cone radius-bottom="0.06" radius-top="0" height="0.25" position="-0.1 1.05 -0.55" color="' + c2 + '"></a-cone>' +
+          '<a-cone radius-bottom="0.06" radius-top="0" height="0.25" position="0.1 1.05 -0.55" color="' + c2 + '"></a-cone>' +
+          '<a-cone radius-bottom="0.12" radius-top="0" height="0.7" position="0 0.4 0.75" rotation="90 0 0" color="' + c1 + '"></a-cone>' +
+          '<a-triangle vertex-a="0 0 0" vertex-b="-0.7 0.3 0.3" vertex-c="0 0 0.5" position="-0.3 0.6 0" color="' + c2 + '" material="side:double"></a-triangle>' +
+          '<a-triangle vertex-a="0 0 0" vertex-b="0.7 0.3 0.3" vertex-c="0 0 0.5" position="0.3 0.6 0" color="' + c2 + '" material="side:double"></a-triangle>';
+        scene.appendChild(dragon);
+
+        document.querySelector('#timerText').setAttribute('value', 'Your dragon hatched! Pattern: ' + pattern);
+        this.el.parentNode.removeChild(this.el);
+      }
+    });
+  </script>
+</head>
+<body>
+  <a-scene>
+    <a-sky color="#87ceeb"></a-sky>
+    <a-plane rotation="-90 0 0" width="40" height="40" color="#6ab04c"></a-plane>
+
+    <a-entity id="rig" position="0 0 2">
+      <a-entity camera look-controls position="0 1.6 0"></a-entity>
+      <a-entity id="leftHand" hand-controls="hand: left"></a-entity>
+      <a-entity id="rightHand" hand-controls="hand: right"></a-entity>
+    </a-entity>
+
+    <a-text id="timerText" value="" position="0 2 -2" align="center" width="4"></a-text>
+
+    <a-sphere id="egg" dragon-egg radius="0.3" scale="1 1.3 1" position="0 0.4 -1.5" color="#f5e6c8"></a-sphere>
+  </a-scene>
+</body>
+</html>
