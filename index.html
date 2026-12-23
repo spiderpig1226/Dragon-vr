@@ -4,105 +4,236 @@
   <title>Dragon VR</title>
   <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
   <script>
-    // Patterns and shades, every option equally likely
+    // ---------- Random dragon looks (every option equally likely) ----------
     const PATTERNS = ['solid', 'stripes', 'spots', 'gradient', 'flames', 'galaxy'];
     const SHADES = ['#e74c3c', '#e67e22', '#f1c40f', '#2ecc71', '#1abc9c',
                     '#3498db', '#9b59b6', '#ff69b4', '#8e44ad', '#2c3e50'];
     function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
 
-    // Builds a small canvas texture for the dragon skin
+    // ---------- Monkey player: head follows headset, arms follow controllers ----------
+    AFRAME.registerComponent('monkey-body', {
+      init: function () {
+        const el = this.el;
+        const cam = document.querySelector('#cam');
+        const head = document.createElement('a-entity');
+        head.innerHTML =
+          '<a-sphere radius="0.16" color="#7b4a2d" position="0 0 0.05" scale="1 1 0.9"></a-sphere>' +
+          '<a-sphere radius="0.09" color="#e0b48a" position="0 -0.05 -0.1" scale="1.2 0.8 0.8"></a-sphere>';
+        head.setAttribute('position', '0 0 0.25');
+        cam.appendChild(head);
+
+        this.torso = document.createElement('a-entity');
+        this.torso.innerHTML =
+          '<a-sphere radius="0.28" color="#7b4a2d" scale="1 1.3 0.8"></a-sphere>' +
+          '<a-cone radius-bottom="0.25" radius-top="0.05" height="0.3" color="#2ecc71" position="0 -0.4 0"></a-cone>';
+        el.appendChild(this.torso);
+
+        this.leftArm = this.makeArm();
+        this.rightArm = this.makeArm();
+        el.sceneEl.object3D.add(this.leftArm.object3D);
+        el.sceneEl.object3D.add(this.rightArm.object3D);
+
+        ['#leftHand', '#rightHand'].forEach(function (sel) {
+          const hand = document.createElement('a-sphere');
+          hand.setAttribute('radius', '0.07');
+          hand.setAttribute('color', '#e0b48a');
+          document.querySelector(sel).appendChild(hand);
+        });
+
+        this.camWorld = new THREE.Vector3();
+        this.handWorld = new THREE.Vector3();
+        this.shoulder = new THREE.Vector3();
+        this.dir = new THREE.Vector3();
+        this.up = new THREE.Vector3(0, 1, 0);
+      },
+      makeArm: function () {
+        const arm = document.createElement('a-cylinder');
+        arm.setAttribute('radius', '0.05');
+        arm.setAttribute('height', '1');
+        arm.setAttribute('color', '#7b4a2d');
+        return arm;
+      },
+      stretch: function (arm, hand, sideOffset) {
+        this.shoulder.set(this.camWorld.x + sideOffset, this.camWorld.y - 0.3, this.camWorld.z);
+        hand.object3D.getWorldPosition(this.handWorld);
+        this.dir.subVectors(this.handWorld, this.shoulder);
+        const len = this.dir.length();
+        if (len < 0.01) return;
+        arm.object3D.position.copy(this.shoulder).addScaledVector(this.dir, 0.5);
+        arm.object3D.scale.set(1, len, 1);
+        arm.object3D.quaternion.setFromUnitVectors(this.up, this.dir.clone().normalize());
+      },
+      tick: function () {
+        const cam = document.querySelector('#cam');
+        cam.object3D.getWorldPosition(this.camWorld);
+        const rig = this.el.object3D.position;
+        this.torso.object3D.position.set(this.camWorld.x - rig.x, this.camWorld.y - 0.55 - rig.y, this.camWorld.z - rig.z);
+        this.stretch(this.leftArm, document.querySelector('#leftHand'), -0.2);
+        this.stretch(this.rightArm, document.querySelector('#rightHand'), 0.2);
+      }
+    });
+
+    // ---------- Gorilla Tag style movement ----------
+    // Push a hand down and back near the ground to shove yourself the other way.
+    AFRAME.registerComponent('hand-push-move', {
+      init: function () {
+        this.vel = new THREE.Vector3();
+        this.prev = { left: new THREE.Vector3(), right: new THREE.Vector3() };
+        this.cur = new THREE.Vector3();
+        this.delta = new THREE.Vector3();
+        this.first = true;
+      },
+      tick: function (time, dt) {
+        const seconds = Math.min(dt / 1000, 0.05);
+        const rig = this.el.object3D;
+        const sides = { left: document.querySelector('#leftHand'), right: document.querySelector('#rightHand') };
+        let pushed = false;
+        for (const side in sides) {
+          sides[side].object3D.getWorldPosition(this.cur);
+          if (!this.first) {
+            this.delta.subVectors(this.cur, this.prev[side]);
+            if (this.cur.y < 0.35 && this.delta.y < 0) {
+              this.vel.x -= this.delta.x * 1.6;
+              this.vel.z -= this.delta.z * 1.6;
+              pushed = true;
+            }
+          }
+          this.prev[side].copy(this.cur);
+        }
+        this.first = false;
+        this.vel.multiplyScalar(pushed ? 0.98 : 0.94);
+        rig.position.x += this.vel.x * seconds * 60;
+        rig.position.z += this.vel.z * seconds * 60;
+        const dist = Math.hypot(rig.position.x, rig.position.z);
+        if (dist > 21) {
+          rig.position.x *= 21 / dist;
+          rig.position.z *= 21 / dist;
+          this.vel.set(0, 0, 0);
+        }
+      }
+    });
+
+    // ---------- Skin texture for dragons ----------
     function makeSkin(pattern, c1, c2) {
       const c = document.createElement('canvas');
       c.width = c.height = 256;
       const g = c.getContext('2d');
       g.fillStyle = c1;
       g.fillRect(0, 0, 256, 256);
-      if (pattern === 'stripes') {
-        g.fillStyle = c2;
-        for (let y = 0; y < 256; y += 48) g.fillRect(0, y, 256, 24);
-      } else if (pattern === 'spots') {
-        g.fillStyle = c2;
-        for (let i = 0; i < 25; i++) {
-          g.beginPath();
-          g.arc(Math.random() * 256, Math.random() * 256, 8 + Math.random() * 14, 0, 6.28);
-          g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.22)';
+      g.lineWidth = 2;
+      for (let y = 0; y < 256; y += 16) {
+        for (let x = (y / 16) % 2 ? 8 : 0; x < 256; x += 16) {
+          g.beginPath(); g.arc(x, y, 8, 0, Math.PI); g.stroke();
         }
+      }
+      if (pattern === 'stripes') {
+        g.fillStyle = c2; g.globalAlpha = 0.8;
+        for (let y = 0; y < 256; y += 48) g.fillRect(0, y, 256, 22);
+      } else if (pattern === 'spots') {
+        g.fillStyle = c2; g.globalAlpha = 0.85;
+        for (let i = 0; i < 25; i++) { g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, 8 + Math.random() * 14, 0, 6.28); g.fill(); }
       } else if (pattern === 'gradient') {
         const grad = g.createLinearGradient(0, 0, 0, 256);
-        grad.addColorStop(0, c1);
-        grad.addColorStop(1, c2);
-        g.fillStyle = grad;
-        g.fillRect(0, 0, 256, 256);
+        grad.addColorStop(0, c1); grad.addColorStop(1, c2);
+        g.globalAlpha = 0.9; g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
       } else if (pattern === 'flames') {
-        g.fillStyle = c2;
-        for (let x = 0; x < 256; x += 32) {
-          g.beginPath();
-          g.moveTo(x, 256);
-          g.lineTo(x + 16, 120 + Math.random() * 60);
-          g.lineTo(x + 32, 256);
-          g.fill();
-        }
+        g.fillStyle = c2; g.globalAlpha = 0.85;
+        for (let x = 0; x < 256; x += 32) { g.beginPath(); g.moveTo(x, 256); g.lineTo(x + 16, 110 + Math.random() * 60); g.lineTo(x + 32, 256); g.fill(); }
       } else if (pattern === 'galaxy') {
-        g.fillStyle = '#10002b';
-        g.fillRect(0, 0, 256, 256);
-        g.fillStyle = c1;
-        g.globalAlpha = 0.5;
-        for (let i = 0; i < 6; i++) {
-          g.beginPath();
-          g.arc(Math.random() * 256, Math.random() * 256, 40 + Math.random() * 50, 0, 6.28);
-          g.fill();
-        }
-        g.globalAlpha = 1;
-        g.fillStyle = '#ffffff';
+        g.globalAlpha = 0.85; g.fillStyle = '#10002b'; g.fillRect(0, 0, 256, 256);
+        g.globalAlpha = 0.5; g.fillStyle = c1;
+        for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, 40 + Math.random() * 50, 0, 6.28); g.fill(); }
+        g.globalAlpha = 1; g.fillStyle = '#ffffff';
         for (let i = 0; i < 60; i++) g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
       }
       return c.toDataURL();
     }
 
-    // The egg: sit it for 10 seconds, or press A to skip
+    // ---------- Builds a dragon. baby = rounder head, shorter tail ----------
+    function buildDragon(skin, c1, c2, baby) {
+      const headSize = baby ? 0.34 : 0.26;
+      const tailLen = baby ? 0.7 : 1.6;
+      const m = 'material="src:' + skin + '"';
+      let h = '';
+      h += '<a-sphere radius="0.5" position="0 0.95 0" scale="1 0.85 1.5" ' + m + '></a-sphere>';
+      h += '<a-sphere radius="0.38" position="0 1.05 -0.55" scale="1 0.95 1" ' + m + '></a-sphere>';
+      h += '<a-cylinder radius="0.14" height="0.7" position="0 1.45 -0.8" rotation="-30 0 0" ' + m + '></a-cylinder>';
+      h += '<a-sphere radius="' + headSize + '" position="0 1.8 -1.0" scale="1 0.85 1.3" ' + m + '></a-sphere>';
+      h += '<a-sphere radius="' + (headSize * 0.6) + '" position="0 1.74 -1.28" scale="1 0.8 1.2" ' + m + '></a-sphere>';
+      h += '<a-sphere radius="0.045" position="-0.13 1.88 -1.14" color="#ffd400"></a-sphere>';
+      h += '<a-sphere radius="0.045" position="0.13 1.88 -1.14" color="#ffd400"></a-sphere>';
+      h += '<a-cone radius-bottom="0.06" radius-top="0" height="0.42" position="-0.14 2.02 -0.92" rotation="-50 0 -10" color="' + c2 + '"></a-cone>';
+      h += '<a-cone radius-bottom="0.06" radius-top="0" height="0.42" position="0.14 2.02 -0.92" rotation="-50 0 10" color="' + c2 + '"></a-cone>';
+      for (let i = 0; i < 5; i++) {
+        h += '<a-cone radius-bottom="0.07" radius-top="0" height="0.22" position="0 ' + (1.48 - i * 0.04) + ' ' + (-0.6 + i * 0.32) + '" color="' + c2 + '"></a-cone>';
+      }
+      h += '<a-cone radius-bottom="0.3" radius-top="0.14" height="' + (tailLen * 0.4) + '" position="0 0.85 ' + (0.85 + tailLen * 0.2) + '" rotation="90 0 0" ' + m + '></a-cone>';
+      h += '<a-cone radius-bottom="0.14" radius-top="0.05" height="' + (tailLen * 0.35) + '" position="0 0.8 ' + (0.85 + tailLen * 0.55) + '" rotation="90 0 0" ' + m + '></a-cone>';
+      h += '<a-cone radius-bottom="0.05" radius-top="0" height="' + (tailLen * 0.3) + '" position="0 0.75 ' + (0.85 + tailLen * 0.85) + '" rotation="90 0 0" color="' + c2 + '"></a-cone>';
+      [[-0.38, -0.35], [0.38, -0.35], [-0.38, 0.45], [0.38, 0.45]].forEach(function (p) {
+        h += '<a-cylinder radius="0.13" height="0.7" position="' + p[0] + ' 0.4 ' + p[1] + '" ' + m + '></a-cylinder>';
+        h += '<a-sphere radius="0.15" position="' + p[0] + ' 0.07 ' + (p[1] - 0.05) + '" scale="1 0.6 1.3" color="' + c2 + '"></a-sphere>';
+      });
+      [-1, 1].forEach(function (s) {
+        h += '<a-entity position="' + (s * 0.45) + ' 1.3 -0.2" rotation="0 0 ' + (s * -20) + '">';
+        h += '<a-cylinder radius="0.04" height="1.5" position="' + (s * 0.75) + ' 0.15 0" rotation="0 0 ' + (s * -80) + '" color="' + c2 + '"></a-cylinder>';
+        h += '<a-triangle vertex-a="0 0 0" vertex-b="' + (s * 1.5) + ' 0.2 -0.2" vertex-c="' + (s * 1.3) + ' -0.1 1.0" color="' + c1 + '" material="side:double; opacity:0.92"></a-triangle>';
+        h += '<a-triangle vertex-a="0 0 0" vertex-b="' + (s * 1.3) + ' -0.1 1.0" vertex-c="0.1 -0.2 0.9" color="' + c1 + '" material="side:double; opacity:0.92"></a-triangle>';
+        h += '</a-entity>';
+      });
+      return h;
+    }
+
+    // ---------- The egg: sit it for 10 seconds, or press A to skip ----------
     AFRAME.registerComponent('dragon-egg', {
       init: function () {
         this.timer = 0;
         this.hatched = false;
         this.hatchTime = 10;
-        // A button on the right controller skips the wait
-        const right = document.querySelector('#rightHand');
-        right.addEventListener('abuttondown', () => this.hatch());
-        // Desktop testing: press H
-        window.addEventListener('keydown', (e) => { if (e.key === 'h') this.hatch(); });
+        this.started = false;
+        this.cam = new THREE.Vector3();
+        this.hand = new THREE.Vector3();
+        const self = this;
+        document.querySelector('#rightHand').addEventListener('abuttondown', function () { self.hatch(); });
+        window.addEventListener('keydown', function (e) { if (e.key === 'h') self.hatch(); });
       },
       tick: function (time, delta) {
         if (this.hatched) return;
+        const egg = this.el.object3D.position;
+        document.querySelector('#cam').object3D.getWorldPosition(this.cam);
+        let near = Math.hypot(this.cam.x - egg.x, this.cam.z - egg.z) < 1.2;
+        const self = this;
+        ['#leftHand', '#rightHand'].forEach(function (sel) {
+          document.querySelector(sel).object3D.getWorldPosition(self.hand);
+          if (Math.hypot(self.hand.x - egg.x, self.hand.z - egg.z) < 0.6 && self.hand.y < 1) near = true;
+        });
+        if (near) this.started = true;
+        const label = document.querySelector('#timerText');
+        if (!this.started) {
+          label.setAttribute('value', 'Walk up and sit on the egg to hatch it');
+          return;
+        }
         this.timer += delta / 1000;
         const left = Math.max(0, Math.ceil(this.hatchTime - this.timer));
-        document.querySelector('#timerText').setAttribute('value', 'Hatching in ' + left + '  (press A to skip)');
-        // Egg wobbles more as it gets close
-        this.el.object3D.rotation.z = Math.sin(time / 120) * 0.02 * this.timer;
+        label.setAttribute('value', 'Hatching in ' + left + '   (press A to skip)');
+        this.el.object3D.rotation.z = Math.sin(time / 110) * 0.03 * this.timer;
         if (this.timer >= this.hatchTime) this.hatch();
       },
       hatch: function () {
         if (this.hatched) return;
         this.hatched = true;
         const pos = this.el.getAttribute('position');
-        const scene = this.el.sceneEl;
         const pattern = pick(PATTERNS);
         const c1 = pick(SHADES);
         const c2 = pick(SHADES);
         const skin = makeSkin(pattern, c1, c2);
-
-        const dragon = document.createElement('a-entity');
-        dragon.setAttribute('position', pos.x + ' 0 ' + pos.z);
-        dragon.innerHTML =
-          '<a-sphere radius="0.35" position="0 0.45 0" scale="1 0.8 1.4" material="src:' + skin + '"></a-sphere>' +
-          '<a-sphere radius="0.2" position="0 0.8 -0.55" material="src:' + skin + '"></a-sphere>' +
-          '<a-cone radius-bottom="0.06" radius-top="0" height="0.25" position="-0.1 1.05 -0.55" color="' + c2 + '"></a-cone>' +
-          '<a-cone radius-bottom="0.06" radius-top="0" height="0.25" position="0.1 1.05 -0.55" color="' + c2 + '"></a-cone>' +
-          '<a-cone radius-bottom="0.12" radius-top="0" height="0.7" position="0 0.4 0.75" rotation="90 0 0" color="' + c1 + '"></a-cone>' +
-          '<a-triangle vertex-a="0 0 0" vertex-b="-0.7 0.3 0.3" vertex-c="0 0 0.5" position="-0.3 0.6 0" color="' + c2 + '" material="side:double"></a-triangle>' +
-          '<a-triangle vertex-a="0 0 0" vertex-b="0.7 0.3 0.3" vertex-c="0 0 0.5" position="0.3 0.6 0" color="' + c2 + '" material="side:double"></a-triangle>';
-        scene.appendChild(dragon);
-
-        document.querySelector('#timerText').setAttribute('value', 'Your dragon hatched! Pattern: ' + pattern);
+        const baby = document.createElement('a-entity');
+        baby.setAttribute('position', pos.x + ' 0 ' + pos.z);
+        baby.setAttribute('scale', '0.45 0.45 0.45');
+        baby.innerHTML = buildDragon(skin, c1, c2, true);
+        this.el.sceneEl.appendChild(baby);
+        document.querySelector('#timerText').setAttribute('value', 'Your baby dragon hatched!  Pattern: ' + pattern);
         this.el.parentNode.removeChild(this.el);
       }
     });
@@ -110,18 +241,68 @@
 </head>
 <body>
   <a-scene>
-    <a-sky color="#87ceeb"></a-sky>
-    <a-plane rotation="-90 0 0" width="40" height="40" color="#6ab04c"></a-plane>
+    <a-sky color="#8fd3f4"></a-sky>
+    <a-light type="ambient" color="#ffffff" intensity="0.7"></a-light>
+    <a-light type="directional" color="#fff3d6" intensity="0.8" position="-1 3 1"></a-light>
+    <a-plane rotation="-90 0 0" width="200" height="200" color="#2f8fe0" position="0 -0.2 0"></a-plane>
 
-    <a-entity id="rig" position="0 0 2">
-      <a-entity camera look-controls position="0 1.6 0"></a-entity>
-      <a-entity id="leftHand" hand-controls="hand: left"></a-entity>
-      <a-entity id="rightHand" hand-controls="hand: right"></a-entity>
+    <!-- Main island -->
+    <a-cylinder radius="22" height="0.4" position="0 -0.2 0" color="#6ab04c"></a-cylinder>
+    <a-cylinder radius="22.6" height="0.2" position="0 -0.3 0" color="#e8d6a0"></a-cylinder>
+
+    <!-- Dirt patches and tar pit -->
+    <a-circle rotation="-90 0 0" radius="3" position="6 0.02 -4" color="#a9743f"></a-circle>
+    <a-circle rotation="-90 0 0" radius="2" position="-8 0.02 5" color="#a9743f"></a-circle>
+    <a-circle rotation="-90 0 0" radius="3.5" position="-10 0.03 -8" color="#1b1b1b"></a-circle>
+
+    <!-- River with a wooden bridge -->
+    <a-box width="3" height="0.05" depth="30" position="12 0.03 0" color="#3aa0ff"></a-box>
+    <a-box width="4" height="0.15" depth="1.4" position="12 0.12 2" color="#8b5a2b"></a-box>
+
+    <!-- Volcano with a glowing crater -->
+    <a-cone radius-bottom="8" radius-top="1.8" height="9" position="-6 4.5 -18" color="#5a4a42"></a-cone>
+    <a-circle rotation="-90 0 0" radius="1.7" position="-6 9.02 -18" color="#ff5a1f"></a-circle>
+    <a-light type="point" color="#ff5a1f" intensity="1.2" distance="25" position="-6 10 -18"></a-light>
+
+    <!-- Cave -->
+    <a-sphere radius="4" position="15 0 -12" scale="1 0.8 1" color="#7a7a7a"></a-sphere>
+    <a-circle radius="1.2" position="12.3 1 -10" rotation="0 -35 0" color="#050505"></a-circle>
+
+    <!-- Hut -->
+    <a-box width="3" height="2" depth="3" position="-4 1 8" color="#b5834a"></a-box>
+    <a-cone radius-bottom="2.5" radius-top="0" height="1.6" position="-4 2.8 8" color="#8b5a2b"></a-cone>
+
+    <!-- Bone camp -->
+    <a-torus rotation="0 90 0" radius="1.2" radius-tubular="0.08" arc="180" position="8 0 10" color="#f1ead2"></a-torus>
+    <a-torus rotation="0 90 0" radius="1.2" radius-tubular="0.08" arc="180" position="8 0 10.7" color="#f1ead2"></a-torus>
+    <a-torus rotation="0 90 0" radius="1.2" radius-tubular="0.08" arc="180" position="8 0 11.4" color="#f1ead2"></a-torus>
+    <a-sphere radius="0.7" position="10 0.6 10" scale="1 0.9 1.3" color="#f1ead2"></a-sphere>
+    <a-cylinder radius="0.2" height="4" position="6 2 8" color="#2a2118"></a-cylinder>
+
+    <!-- Rocks -->
+    <a-dodecahedron radius="1" position="3 0.4 -6" color="#8a8a8a"></a-dodecahedron>
+    <a-dodecahedron radius="1.4" position="-12 0.6 2" color="#7d7d7d"></a-dodecahedron>
+    <a-dodecahedron radius="0.8" position="9 0.3 -2" color="#999999"></a-dodecahedron>
+    <a-dodecahedron radius="1.1" position="-2 0.4 -12" color="#858585"></a-dodecahedron>
+
+    <!-- Palm trees -->
+    <a-entity position="4 0 4"><a-cylinder radius="0.15" height="3" position="0 1.5 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.4" radius-top="0" height="1.2" position="0 3.4 0" color="#2ea84a"></a-cone></a-entity>
+    <a-entity position="-7 0 -3"><a-cylinder radius="0.15" height="3.4" position="0 1.7 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.5" radius-top="0" height="1.3" position="0 3.8 0" color="#2ea84a"></a-cone></a-entity>
+    <a-entity position="10 0 -6"><a-cylinder radius="0.15" height="2.8" position="0 1.4 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.3" radius-top="0" height="1.1" position="0 3.2 0" color="#2ea84a"></a-cone></a-entity>
+    <a-entity position="-14 0 -2"><a-cylinder radius="0.15" height="3.2" position="0 1.6 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.4" radius-top="0" height="1.2" position="0 3.6 0" color="#2ea84a"></a-cone></a-entity>
+    <a-entity position="1 0 12"><a-cylinder radius="0.15" height="3" position="0 1.5 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.4" radius-top="0" height="1.2" position="0 3.4 0" color="#2ea84a"></a-cone></a-entity>
+    <a-entity position="-10 0 12"><a-cylinder radius="0.15" height="2.9" position="0 1.45 0" color="#8b5a2b"></a-cylinder><a-cone radius-bottom="1.4" radius-top="0" height="1.2" position="0 3.3 0" color="#2ea84a"></a-cone></a-entity>
+
+    <!-- Egg and its label -->
+    <a-text id="timerText" value="" position="0 2.2 -3" align="center" width="5"></a-text>
+    <a-sphere id="egg" dragon-egg radius="0.3" scale="1 1.3 1" position="0 0.4 -2" color="#f5e6c8"></a-sphere>
+
+    <!-- Player rig: head camera and both controllers -->
+    <a-entity id="rig" position="0 0 3" monkey-body hand-push-move>
+      <a-entity id="cam" camera look-controls position="0 1.6 0"></a-entity>
+      <a-entity id="leftHand" hand-controls="hand: left; handModelStyle: lowPoly; color: #7b4a2d"></a-entity>
+      <a-entity id="rightHand" hand-controls="hand: right; handModelStyle: lowPoly; color: #7b4a2d"></a-entity>
     </a-entity>
-
-    <a-text id="timerText" value="" position="0 2 -2" align="center" width="4"></a-text>
-
-    <a-sphere id="egg" dragon-egg radius="0.3" scale="1 1.3 1" position="0 0.4 -1.5" color="#f5e6c8"></a-sphere>
   </a-scene>
 </body>
 </html>
